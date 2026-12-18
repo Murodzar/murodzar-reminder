@@ -39,15 +39,35 @@ def db_light(table, fields):
         print(f"DB xato ({table}): {e}")
         return []
 
+def tg_chunks(text, limit=4000):
+    """Telegram bitta xabarda 4096 belgidan ortiq qabul qilmaydi - qatorlar bo'yicha bo'lamiz"""
+    chunks, cur = [], ""
+    for line in text.split("\n"):
+        while len(line) > limit:
+            if cur:
+                chunks.append(cur)
+                cur = ""
+            chunks.append(line[:limit])
+            line = line[limit:]
+        if cur and len(cur) + 1 + len(line) > limit:
+            chunks.append(cur)
+            cur = line
+        else:
+            cur = f"{cur}\n{line}" if cur else line
+    if cur.strip():
+        chunks.append(cur)
+    return chunks
+
 def tg(text, chat_id=None):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    data = json.dumps({"chat_id": chat_id or CHAT_ID, "text": text}).encode()
-    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
-    try:
-        res = urllib.request.urlopen(req)
-        print("Yuborildi! Status:", res.status)
-    except Exception as e:
-        print(f"TG xato: {e}")
+    for part in tg_chunks(text):
+        data = json.dumps({"chat_id": chat_id or CHAT_ID, "text": part}).encode()
+        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+        try:
+            res = urllib.request.urlopen(req)
+            print("Yuborildi! Status:", res.status)
+        except Exception as e:
+            print(f"TG xato: {e}")
 
 def tg_file(content, filename, caption, chat_id):
     """Telegram ga fayl yuborish (multipart/form-data)"""
