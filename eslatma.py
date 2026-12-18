@@ -15,29 +15,41 @@ tomorrow = (datetime.now() + timedelta(days=1)).strftime('%Y-%m-%d')
 weekday = datetime.now().weekday()
 week_ago = (datetime.now() - timedelta(days=7)).strftime('%Y-%m-%d')
 
-def db(table, params=""):
-    url = f"{SUPABASE_URL}/rest/v1/{table}?select=*{params}"
-    req = urllib.request.Request(url, headers={
-        "apikey": SUPABASE_KEY,
-        "Authorization": f"Bearer {SUPABASE_KEY}"
-    })
-    try:
-        return json.loads(urllib.request.urlopen(req).read().decode())
-    except Exception as e:
-        print(f"DB xato: {e}")
-        return []
+DB_ERRORS = []
 
-def db_light(table, fields):
-    url = f"{SUPABASE_URL}/rest/v1/{table}?select={fields}"
-    req = urllib.request.Request(url, headers={
-        "apikey": SUPABASE_KEY,
-        "Authorization": f"Bearer {SUPABASE_KEY}"
-    })
-    try:
-        return json.loads(urllib.request.urlopen(req).read().decode())
-    except Exception as e:
-        print(f"DB xato ({table}): {e}")
-        return []
+def db_fetch(table, select="*", params=""):
+    """Supabase bitta so'rovda ko'pi bilan 1000 qator beradi - sahifalab hammasini olamiz"""
+    PAGE = 1000
+    rows, offset = [], 0
+    while True:
+        url = f"{SUPABASE_URL}/rest/v1/{table}?select={select}{params}&order=id.asc&limit={PAGE}&offset={offset}"
+        req = urllib.request.Request(url, headers={
+            "apikey": SUPABASE_KEY,
+            "Authorization": f"Bearer {SUPABASE_KEY}"
+        })
+        try:
+            page = json.loads(urllib.request.urlopen(req).read().decode())
+        except Exception as e:
+            print(f"DB xato ({table}): {e}")
+            DB_ERRORS.append(f"{table}: {e}")
+            return rows
+        rows.extend(page)
+        if len(page) < PAGE:
+            return rows
+        offset += PAGE
+
+def db(table, params=""):
+    return db_fetch(table, "*", params)
+
+def for_backup(rows):
+    """Backup uchun: imzo (katta base64) va base64 rasmlarsiz, qolgan barcha ustunlar"""
+    out = []
+    for r in rows:
+        r = {k: v for k, v in r.items() if k != "signature"}
+        if isinstance(r.get("images"), list):
+            r["images"] = [u for u in r["images"] if isinstance(u, str) and u.startswith("http")]
+        out.append(r)
+    return out
 
 def tg_chunks(text, limit=4000):
     """Telegram bitta xabarda 4096 belgidan ortiq qabul qilmaydi - qatorlar bo'yicha bo'lamiz"""
@@ -110,6 +122,12 @@ def get_date(val):
 orders = db("orders", "&status=neq.topshirildi")
 all_orders = db("orders")
 remont_list = db("remont", "&status=neq.topshirildi")
+
+# Baza javob bermasa yoki kalit noto'g'ri bo'lsa - jim qolmasdan ogohlantirish
+if DB_ERRORS or not all_orders:
+    tg("⚠️ Eslatma boti bazadan ma'lumot ololmadi.\n"
+       "GitHub Secrets dagi SUPABASE_KEY ni tekshiring.\n\n" + "\n".join(DB_ERRORS[:5]),
+       PERSONAL_CHAT_ID)
 
 bugun = [o for o in orders if get_date(o.get('due_date')) == today]
 ertaga = [o for o in orders if get_date(o.get('due_date')) == tomorrow]
@@ -198,7 +216,8 @@ if r_bugun or r_ertaga or r_tayyor or r_kechik or r_jarayonda:
 msg += "murodzar.github.io"
 tg(msg)
 
-# ===== YAKSHANBA: HAFTALIK HISOBOT + AVTOMATIK BACKUP =====
+# ===== DUSHANBA ERTALAB: O'TGAN HAFTA HISOBOTI + AVTOMATIK BACKUP =====
+# (weekday() da 0 = dushanba)
 if weekday == 0:
     week_o = [o for o in all_orders if str(o.get('created_at',''))[:10] >= week_ago]
     topsh = len([o for o in week_o if o.get('status') == 'topshirildi'])
@@ -218,11 +237,12 @@ if weekday == 0:
     # Avtomatik backup - rasmlar va signature'siz
     print("Backup tayyorlanmoqda...")
     try:
-        o_data = db_light("orders", "id,code,client,phone,description,metal_type,metal_gram,metal_sof,status,price,prepay,remain,due_date,note,created_at,updated_at")
-        r_data = db_light("remont", "id,client,phone,item,problem,metal,status,price,due_date,created_at,updated_at")
-        x_data = db_light("xarid", "id,name,phone,passport,date,metal_type,gram,price_gram,total,note,status,created_at")
-        q_data = db_light("qarz", "id,name,phone,passport,date,metal,gram,qiymat,total,tolandan,qoldiq,return_date,status,note,created_at,updated_at")
-        c_data = db("catalog")
+        # Barcha ustunlar (yangi qo'shilganlari ham) - faqat imzo va base64 rasmlarsiz
+        o_data = for_backup(db("orders"))
+        r_data = for_backup(db("remont"))
+        x_data = for_backup(db("xarid"))
+        q_data = for_backup(db("qarz"))
+        c_data = for_backup(db("catalog"))
         n_data = db("notes")
 
         backup = {
@@ -247,7 +267,8 @@ if weekday == 0:
             f"🔧 Remont: {len(r_data)}\n"
             f"🥇 Xarid: {len(x_data)}\n"
             f"💰 Qarz: {len(q_data)}\n"
-            f"🏺 Katalog: {len(c_data)}"
+            f"🏺 Katalog: {len(c_data)}\n"
+            f"📝 Yozuvlar: {len(n_data)}"
         )
         tg_file(backup_json, filename, caption, PERSONAL_CHAT_ID)
     except Exception as e:
