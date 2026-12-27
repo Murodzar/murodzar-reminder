@@ -1,17 +1,10 @@
-# Vaqtinchalik sinov: bot kaliti bazani o'qiy oladimi. Telegramga hech narsa yubormaydi, ma'lumotni chiqarmaydi.
-import json, os, sys, urllib.request, urllib.error
-url, key = os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"]
-tur = "maxfiy" if key.startswith("sb_secret_") else "ochiq" if key.startswith("sb_publishable_") else "boshqa"
-print("kalit turi:", tur, "| chetida bo'sh joy:", key != key.strip())
-ok = tur == "maxfiy" and key == key.strip()
-for t in ["orders", "remont", "xarid", "qarz", "catalog", "notes"]:
-    req = urllib.request.Request(f"{url}/rest/v1/{t}?select=id&limit=1",
-                                 headers={"apikey": key, "Authorization": f"Bearer {key}"}) if key == key.strip() else None
+# Vaqtinchalik sinov: token qaysi botniki. Hech kimga xabar yubormaydi.
+import hashlib, json, os, urllib.request
+tok = os.environ["BOT_TOKEN"].strip()
+print("NATIJA ilovadagi token bilan bir xil:", hashlib.sha256(tok.encode()).hexdigest() == "d62824c5792b8a495b49b66f064c22e894a70269fd49e7fbeda1e70e5bbdf90b")
+for m, maydon in (("getMe", ("username", "first_name")), ("getWebhookInfo", ("pending_update_count",))):
     try:
-        r = urllib.request.urlopen(req)
-        print(t, r.status, "qator bor" if json.loads(r.read().decode()) else "bo'sh")
-    except urllib.error.HTTPError as e:
-        ok = False; print(t, e.code)
+        r = json.loads(urllib.request.urlopen(f"https://api.telegram.org/bot{tok}/{m}").read().decode())["result"]
+        print("NATIJA", m, {k: r.get(k) for k in maydon}, "webhook bor" if r.get("url") else "")
     except Exception as e:
-        ok = False; print(t, type(e).__name__)
-sys.exit(0 if ok else 1)
+        print("NATIJA", m, type(e).__name__)
